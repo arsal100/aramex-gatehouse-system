@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
-<title>Aramex Gatehouse Register</title>
+<title>Aramex GHMS — Gatehouse Management System</title>
 <link rel="manifest" href="/aramex-gatehouse-system/manifest.json">
 <meta name="theme-color" content="#C8102E">
 <link rel="apple-touch-icon" href="/aramex-gatehouse-system/icon-192.png">
@@ -23,7 +23,7 @@
 <script src="https://cdn.jsdelivr.net/npm/firebase@10.14.1/firebase-firestore-compat.js"></script>
 </head>
 <body>
-<div id="root"><div id="boot-fallback">Loading Gatehouse Register…<br/><small>(needs an internet connection the first time, to load React)</small></div></div>
+<div id="root"><div id="boot-fallback">Loading Aramex GHMS…<br/><small>(needs an internet connection the first time, to load React)</small></div></div>
 <script>
   setTimeout(function () {
     if (!window.React || !window.ReactDOM || !window.Babel) {
@@ -57,7 +57,7 @@
         if (!hadController) { hadController = true; return; }
         var bar = document.createElement("div");
         bar.style.cssText = "position:fixed;bottom:0;left:0;right:0;z-index:300;background:#1F2933;color:#fff;padding:12px 16px;font:14px Inter,system-ui,sans-serif;display:flex;justify-content:space-between;align-items:center;gap:10px";
-        bar.innerHTML = "<span>A new version of the Gatehouse Register is ready.</span><button style=\"background:#E4002B;color:#fff;border:0;border-radius:6px;padding:8px 14px;font-weight:700;cursor:pointer\">Reload</button>";
+        bar.innerHTML = "<span>A new version of Aramex GHMS is ready.</span><button style=\"background:#E4002B;color:#fff;border:0;border-radius:6px;padding:8px 14px;font-weight:700;cursor:pointer\">Reload</button>";
         bar.querySelector("button").onclick = function () { location.reload(); };
         document.body.appendChild(bar);
       });
@@ -888,7 +888,7 @@ function buildReportPayload(freq, employees, attendance, empById, settings, leav
     ...attSummaryLines(report).map(([k, v]) => `${k}: ${v}`), "",
     ...(freq === "daily" ? ATT_STATUSES.filter((st) => st !== "PRESENT" && (sm.byStatus[st] || 0) > 0).map((st) => `- ${ATT_SHORT[st]}: ${names(st).join(", ")}`)
       : ["Per employee (days):", ...sm.perEmployee.slice(0, 40).map((p) => `- ${p.emp.name}: ${ATT_STATUSES.filter((st) => p.counts[st]).map((st) => `${ATT_SHORT[st].toLowerCase()} ${p.counts[st]}`).join(", ")}`)]),
-    "", ATT_LIMIT_NOTE, "", "Sent from the Aramex Gatehouse Register app.",
+    "", ATT_LIMIT_NOTE, "", "Sent from Aramex GHMS (Gatehouse Management System).",
   ];
   return { subject: `${freqLabel} Staff Attendance Report - ${label}${locationLabel ? ` (${locationLabel})` : ""}`, body: lines.join("\n"), csv: attCsv(report), filename: attFilename(report, freq, "csv"), label, rowCount: report.rows.length, report };
 }
@@ -934,7 +934,7 @@ async function makeAttendancePdf(report) {
   const n = doc.getNumberOfPages();
   for (let i = 1; i <= n; i++) {
     doc.setPage(i); doc.setFontSize(8); doc.setTextColor(110, 110, 110);
-    doc.text("Aramex Gatehouse Register - staff attendance recorded by security", M, H - 20);
+    doc.text("Aramex GHMS (Gatehouse Management System) - staff attendance recorded by security", M, H - 20);
     doc.text(`Page ${i} of ${n}`, W - M, H - 20, { align: "right" });
   }
   doc.save(attFilename(report, "report", "pdf"));
@@ -957,7 +957,7 @@ function buildSecurityReportPayload(freq, visitors) {
     "Recent entries:",
     ...rows.slice(0, 15).map((r) => `- ${r.date} ${r.name} (${r.type}${r.company ? ", " + r.company : ""}): IN ${fmtTime(r.time_in)}${r.time_out ? ", OUT " + fmtTime(r.time_out) : " (still inside)"} — pass ${r.pass_number || "—"}, to see ${r.host_name || "—"}`),
     rows.length > 15 ? `…and ${rows.length - 15} more record(s) — see attached CSV for the full list.` : "",
-    "", "Sent from the Aramex Gatehouse Register app.",
+    "", "Sent from Aramex GHMS (Gatehouse Management System).",
   ].filter(Boolean);
 
   const csvHeaders = [
@@ -988,7 +988,7 @@ function buildInventoryReportPayload(freq, stockItems, stockMovements) {
     "", "Recent movements:",
     ...rows.slice(0, 15).map((r) => `- ${r.date} ${fmtTime(r.time)} ${r.item.name}: ${r.type} ${r.quantity} ${r.item.unit}${r.person_name ? ` (${r.type === "IN" ? "from" : "to"} ${r.person_name}${r.company ? ", " + r.company : ""})` : ""}`),
     rows.length > 15 ? `…and ${rows.length - 15} more record(s) — see attached CSV for the full list.` : "",
-    "", "Sent from the Aramex Gatehouse Register app.",
+    "", "Sent from Aramex GHMS (Gatehouse Management System).",
   ].filter(Boolean);
 
   const csvHeaders = [
@@ -1055,7 +1055,7 @@ function buildShipmentReportPayload(freq, shipments, settings) {
       return `- ${shipRef(s)}${s.origin ? ` from ${String(s.origin).toUpperCase()}` : ""} — arrived ${labelOf(s.date_in)} ${fmtTime(s.time_in)}, held ${fmtAgeMs(shipmentAgeMs(s))}${shipmentState(s, thresholdDays) === "OVERDUE" ? " [OVERDUE]" : ""}${note ? ` — Reason: ${note.text}` : ""}`;
     }),
     remaining.length > 12 ? `…and ${remaining.length - 12} more — full list in the attached CSV.` : "",
-    "", "Sent from the Aramex Gatehouse Register app.",
+    "", "Sent from Aramex GHMS (Gatehouse Management System).",
   ].filter((l, i, arr) => !(l === "" && (arr[i - 1] === "" || i === 0)));
 
   const rowMap = new Map();
@@ -2835,7 +2835,7 @@ function Header({ session, onLogout, syncMode, canWriteShared, activeLocationId,
         <div style={{ display: "flex", alignItems: "center", gap: 16, minWidth: 0 }}>
           <div style={{ fontFamily: FONT_SANS, fontSize: 28, fontWeight: 800, color: "#fff", letterSpacing: -1, textTransform: "lowercase", lineHeight: 1 }}>aramex</div>
           <span style={{ width: 1, height: 30, background: "rgba(255,255,255,0.45)" }} />
-          <div style={{ fontFamily: FONT_SANS, fontSize: vw >= 1024 ? 18 : 15, fontWeight: 700, color: "#fff", whiteSpace: "nowrap" }}>Gatehouse Register System</div>
+          <div style={{ fontFamily: FONT_SANS, fontSize: vw >= 1024 ? 18 : 15, fontWeight: 700, color: "#fff", whiteSpace: "nowrap" }}>Gatehouse Management System</div>
           {loc}
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
@@ -2868,7 +2868,7 @@ function Header({ session, onLogout, syncMode, canWriteShared, activeLocationId,
       <div style={{ maxWidth: 1100, margin: "0 auto", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, position: "relative" }}>
         <div>
           <div style={{ fontFamily: FONT_SANS, fontSize: 22, fontWeight: 800, color: "#fff", letterSpacing: -0.5, lineHeight: 1.1, textTransform: "lowercase" }}>aramex</div>
-          <div style={{ fontFamily: FONT_SANS, fontSize: 12.5, color: "rgba(255,255,255,0.88)", fontWeight: 600, lineHeight: 1.3 }}>Gatehouse Register</div>
+          <div style={{ fontFamily: FONT_SANS, fontSize: 12.5, color: "rgba(255,255,255,0.88)", fontWeight: 600, lineHeight: 1.3 }}>Gatehouse Management System</div>
           <div style={{ fontFamily: FONT_MONO, fontSize: 9.5, color: "rgba(255,255,255,0.7)", letterSpacing: 0.3, display: "flex", alignItems: "center", gap: 5, marginTop: 4 }}>
             <span style={{ width: 5, height: 5, borderRadius: "50%", background: dotColor, display: "inline-block" }} />
             {syncLabel.toUpperCase()}
@@ -3106,7 +3106,7 @@ function LoginScreen({ authError, onClearAuthError, notify }) {
           <div style={{ fontFamily: FONT_SANS, fontSize: 40, fontWeight: 800, color: C.aramexRed, letterSpacing: -0.5, lineHeight: 1, textTransform: "lowercase", marginBottom: 14 }}>aramex</div>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 10, marginBottom: 8 }}>
             <GuardShieldIcon size={34} />
-            <div style={{ fontFamily: FONT_SANS, fontSize: 25, fontWeight: 800, color: C.ink }}>Gatehouse Register</div>
+            <div style={{ fontFamily: FONT_SANS, fontSize: 22, fontWeight: 800, color: C.ink }}>Gatehouse Management System</div>
           </div>
           <div style={{ fontFamily: FONT_SANS, fontSize: 11.5, color: C.ink50, letterSpacing: 2, fontWeight: 600 }}>
             SECURITY <span style={{ color: C.line }}>•</span> ACCESS <span style={{ color: C.line }}>•</span> CONTROL
@@ -3114,7 +3114,7 @@ function LoginScreen({ authError, onClearAuthError, notify }) {
           <div style={{ width: 46, height: 2.5, background: C.aramexRed, borderRadius: 2, margin: "6px auto 14px" }} />
           <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 10 }}>
             <span style={{ width: 34, height: 1, background: C.line }} />
-            <span style={{ fontFamily: FONT_MONO, fontSize: 10.5, color: C.ink50, letterSpacing: 1.5 }}>DIGITAL GATE REGISTER · V2.0 · BUILD 15C</span>
+            <span style={{ fontFamily: FONT_MONO, fontSize: 10.5, color: C.ink50, letterSpacing: 1.5 }}>DIGITAL GATE REGISTER · V2.0 · BUILD 15D</span>
             <span style={{ width: 34, height: 1, background: C.line }} />
           </div>
         </div>
@@ -5179,7 +5179,7 @@ function sealAlertMessage(rec) {
     `Date/time: ${fmtDate(rec.date)} ${fmtTime(rec.time)}`,
     `Recorded by: ${rec.recorded_by}`,
     rec.has_photo ? "The seal photo is saved in the Seal Register." : "",
-    "", "Sent from the Aramex Gatehouse Register app.",
+    "", "Sent from Aramex GHMS (Gatehouse Management System).",
   ].filter((l, i, arr) => l !== "" || (arr[i - 1] !== "" && i > 0));
   return { subject, body: lines.join("\n") };
 }
@@ -6266,7 +6266,7 @@ function InventoryInsights({ settings, stockItems, stockMovements, activeLocatio
       ...summary.slice(0, 30).map((r) => `- ${multi ? r.locationId + " · " : ""}${r.item.name}: in ${r.inQty}, out ${r.outQty} ${r.item.unit} (net ${r.inQty - r.outQty >= 0 ? "+" : ""}${r.inQty - r.outQty}), on hand ${r.level}${r.isLow ? " — LOW STOCK" : ""}`),
       summary.length > 30 ? `…and ${summary.length - 30} more item(s) — see the attached CSV.` : "",
       "", low.length ? "LOW STOCK — refill needed:" : "No items are currently below their minimum.", ...lowLines(),
-      "", "(A CSV with every movement was just downloaded to your device — attach it before sending.)", "", "Sent from the Aramex Gatehouse Register app.",
+      "", "(A CSV with every movement was just downloaded to your device — attach it before sending.)", "", "Sent from Aramex GHMS (Gatehouse Management System).",
     ].filter((l) => l !== null && l !== undefined && l !== false);
     downloadFile(`inventory-usage-detail-${from}_${to}.csv`, toCSV(detail, detailHeaders), "text/csv");
     openMailDraft(sendTo.trim(), `Inventory Usage Report — ${periodText}${low.length ? ` (${low.length} LOW STOCK)` : ""}`, lines.join("\n"));
@@ -6279,7 +6279,7 @@ function InventoryInsights({ settings, stockItems, stockMovements, activeLocatio
     const lines = [
       "LOW STOCK — REFILL NEEDED", `Location: ${scopeLabel}`, `Date: ${fmtDate(today)}`, "",
       `${low.length} item(s) are at or below their minimum quantity and need to be refilled:`, "", ...lowLines(),
-      "", "Please arrange a refill as soon as possible.", "", "(A CSV of this list was just downloaded to your device — attach it before sending.)", "", "Sent from the Aramex Gatehouse Register app.",
+      "", "Please arrange a refill as soon as possible.", "", "(A CSV of this list was just downloaded to your device — attach it before sending.)", "", "Sent from Aramex GHMS (Gatehouse Management System).",
     ];
     downloadFile(`inventory-low-stock-${today}.csv`, toCSV(low, lowHeaders), "text/csv");
     openMailDraft(sendTo.trim(), `LOW STOCK — ${low.length} item(s) need refilling (${fmtDate(today)})`, lines.join("\n"));
@@ -6635,7 +6635,7 @@ function HandoverScreen({ session, users, roster, handoverItems, handoverRecords
       `Incoming guard: ${record.incoming_guard_confirmed || record.incoming_guard_expected}`, "", "Missing / short:",
       ...missing.map((it) => it.type === "quantity" ? `- ${it.name}: ${it.actual_quantity ?? 0} / ${it.expected_quantity} expected` : `- ${it.name}: missing`),
       "", record.remarks_out ? `Outgoing notes: ${record.remarks_out}` : "", record.remarks_in ? `Incoming notes: ${record.remarks_in}` : "",
-      "", "Sent from the Aramex Gatehouse Register app.",
+      "", "Sent from Aramex GHMS (Gatehouse Management System).",
     ].filter(Boolean);
     const mailto = `mailto:${encodeURIComponent(alert.recipient_email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(lines.join("\n"))}`;
     const a = document.createElement("a"); a.href = mailto; a.target = "_blank";
@@ -7164,7 +7164,7 @@ function IncidentsScreen({ session, incidents, persistIncidents, settings, persi
       `Description:`, incident.description || "—", "",
       incident.people_involved ? `People involved: ${incident.people_involved}` : "",
       incident.action_taken ? `Action taken: ${incident.action_taken}` : "",
-      "", "Sent from the Aramex Gatehouse Register app.",
+      "", "Sent from Aramex GHMS (Gatehouse Management System).",
     ].filter(Boolean);
     const mailto = `mailto:${encodeURIComponent(alert.recipient_email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(lines.join("\n"))}`;
     const a = document.createElement("a"); a.href = mailto; a.target = "_blank";
@@ -9903,7 +9903,7 @@ function SettingsScreen({ settings, persistSettings, users, persistUsers, notify
 
   return (
     <div>
-      <SectionTitle title="Settings" sub="Build 15c · incidents, relievers, attendance file, breaks, notifications" />
+      <SectionTitle title="Settings" sub="Build 15d · incidents, relievers, attendance file, breaks, notifications" />
       {syncMode === "firebase" && <NotificationSettingsCard settings={settings} persistSettings={persistSettings} notify={notify} />}
 
       <div style={{ background: "#fff", border: `1px solid ${C.line}`, borderRadius: 10, padding: 16, marginBottom: 16 }}>
