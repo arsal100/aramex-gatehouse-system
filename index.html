@@ -3109,7 +3109,7 @@ function LoginScreen({ authError, onClearAuthError, notify }) {
           <div style={{ width: 46, height: 2.5, background: C.aramexRed, borderRadius: 2, margin: "6px auto 14px" }} />
           <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 10 }}>
             <span style={{ width: 34, height: 1, background: C.line }} />
-            <span style={{ fontFamily: FONT_MONO, fontSize: 10.5, color: C.ink50, letterSpacing: 1.5 }}>DIGITAL GATE REGISTER · V2.0 · BUILD 14</span>
+            <span style={{ fontFamily: FONT_MONO, fontSize: 10.5, color: C.ink50, letterSpacing: 1.5 }}>DIGITAL GATE REGISTER · V2.0 · BUILD 15B</span>
             <span style={{ width: 34, height: 1, background: C.line }} />
           </div>
         </div>
@@ -4808,7 +4808,7 @@ function compressImageFile(file, maxSide = 1280) {
    Phone pop-ups work only on the live app (https), not on the emulator.
 --------------------------------------------------------------------- */
 const GHMS_PUSH = {
-  vapidKey: "",                       // <- paste the Web Push public key here before go-live
+  vapidKey: "BJ0wRVrZT5UFt8KfO3XGOkFawyn2XSxHncL2asp0qX3qoe6ZPvBDphAJ8aozYxFSmc59N3R4x2IpxlSpSWBD7Ys",                       // <- paste the Web Push public key here before go-live
   sdkUrl: "https://cdn.jsdelivr.net/npm/firebase@10.14.1/firebase-messaging-compat.js",
   appRoot: "/aramex-gatehouse-system/",
   tokenKey: "ghms_push_token_v1",
@@ -9898,7 +9898,7 @@ function SettingsScreen({ settings, persistSettings, users, persistUsers, notify
 
   return (
     <div>
-      <SectionTitle title="Settings" sub="Build 15 · incidents, relievers, attendance file, breaks, notifications" />
+      <SectionTitle title="Settings" sub="Build 15b · incidents, relievers, attendance file, breaks, notifications" />
       {syncMode === "firebase" && <NotificationSettingsCard settings={settings} persistSettings={persistSettings} notify={notify} />}
 
       <div style={{ background: "#fff", border: `1px solid ${C.line}`, borderRadius: 10, padding: 16, marginBottom: 16 }}>
