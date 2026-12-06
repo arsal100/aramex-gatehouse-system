@@ -1309,6 +1309,11 @@ async function initFirebaseDb(config) {
     }
   }
 
+  // Phone notifications need the Sender ID. Phones connected with "Trouble logging in?" often saved
+  // the settings without it; it is the project number inside the App ID ("1:<number>:web:...").
+  if (config && !config.messagingSenderId && typeof config.appId === "string" && /^1:\d+:/.test(config.appId)) {
+    config = { ...config, messagingSenderId: config.appId.split(":")[1] };
+  }
   const app = existing || window.firebase.initializeApp(config);
   const auth = window.firebase.auth(app);
   const db = window.firebase.firestore(app);
@@ -3109,7 +3114,7 @@ function LoginScreen({ authError, onClearAuthError, notify }) {
           <div style={{ width: 46, height: 2.5, background: C.aramexRed, borderRadius: 2, margin: "6px auto 14px" }} />
           <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 10 }}>
             <span style={{ width: 34, height: 1, background: C.line }} />
-            <span style={{ fontFamily: FONT_MONO, fontSize: 10.5, color: C.ink50, letterSpacing: 1.5 }}>DIGITAL GATE REGISTER · V2.0 · BUILD 15B</span>
+            <span style={{ fontFamily: FONT_MONO, fontSize: 10.5, color: C.ink50, letterSpacing: 1.5 }}>DIGITAL GATE REGISTER · V2.0 · BUILD 15C</span>
             <span style={{ width: 34, height: 1, background: C.line }} />
           </div>
         </div>
@@ -9898,7 +9903,7 @@ function SettingsScreen({ settings, persistSettings, users, persistUsers, notify
 
   return (
     <div>
-      <SectionTitle title="Settings" sub="Build 15b · incidents, relievers, attendance file, breaks, notifications" />
+      <SectionTitle title="Settings" sub="Build 15c · incidents, relievers, attendance file, breaks, notifications" />
       {syncMode === "firebase" && <NotificationSettingsCard settings={settings} persistSettings={persistSettings} notify={notify} />}
 
       <div style={{ background: "#fff", border: `1px solid ${C.line}`, borderRadius: 10, padding: 16, marginBottom: 16 }}>
