@@ -15,10 +15,16 @@
  *    so a weak connection no longer freezes the app.
  *
  * If you change a CDN version in index.html, change it in CDN_SHELL below too.
+ *
+ * Changes in v3 (GHMS notifications):
+ *  - Shows phone notifications sent by the GHMS reminder program (Firebase Cloud
+ *    Messaging), also when the app is closed. Tapping one opens GHMS on the right page.
+ *  - Caches the Firebase Messaging script.
+ *  - Offline behaviour is unchanged.
  */
 
 const APP_ROOT = '/aramex-gatehouse-system/';
-const CACHE_NAME = 'aramex-gatehouse-v2';
+const CACHE_NAME = 'aramex-gatehouse-v3';
 const NETWORK_TIMEOUT_MS = 4000;
 
 // Main application files to cache for offline access.
@@ -37,7 +43,8 @@ const CDN_SHELL = [
   'https://cdn.jsdelivr.net/npm/@babel/standalone@7.26.4/babel.min.js',
   'https://cdn.jsdelivr.net/npm/firebase@10.14.1/firebase-app-compat.js',
   'https://cdn.jsdelivr.net/npm/firebase@10.14.1/firebase-auth-compat.js',
-  'https://cdn.jsdelivr.net/npm/firebase@10.14.1/firebase-firestore-compat.js'
+  'https://cdn.jsdelivr.net/npm/firebase@10.14.1/firebase-firestore-compat.js',
+  'https://cdn.jsdelivr.net/npm/firebase@10.14.1/firebase-messaging-compat.js'
 ];
 
 function withTimeout(promise, ms) {
@@ -278,4 +285,43 @@ self.addEventListener('fetch', (event) => {
       }
     })());
   }
+});
+
+// ---------------------------------------------------------------------------
+// v3: PHONE NOTIFICATIONS (Firebase Cloud Messaging, data messages).
+// The reminder program sends: { data: { title, body, kind, loc, view, ref_id, key } }.
+// ---------------------------------------------------------------------------
+self.addEventListener('push', (event) => {
+  let payload = {};
+  try { payload = event.data ? event.data.json() : {}; } catch (e) { payload = {}; }
+  const d = payload.data || {};
+  const n = payload.notification || {};
+  const title = d.title || n.title || 'Aramex Gatehouse';
+  const options = {
+    body: d.body || n.body || '',
+    icon: `${APP_ROOT}icon-192.png`,
+    badge: `${APP_ROOT}icon-192.png`,
+    tag: d.key || undefined,
+    renotify: !!d.key,
+    requireInteraction: true,
+    vibrate: [200, 100, 200, 100, 300],
+    data: d
+  };
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const d = event.notification.data || {};
+  const target = `${APP_ROOT}?open=${encodeURIComponent(d.view || '')}&loc=${encodeURIComponent(d.loc || '')}`;
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const w of windows) {
+      if (w.url.indexOf(APP_ROOT) !== -1) {
+        w.postMessage({ ghmsOpen: { view: d.view || '', loc: d.loc || '' } });
+        return w.focus();
+      }
+    }
+    return self.clients.openWindow(target);
+  })());
 });
