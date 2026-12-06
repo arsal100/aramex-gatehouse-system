@@ -4814,7 +4814,7 @@ const GHMS_PUSH = {
   tokenKey: "ghms_push_token_v1",
 };
 function pushTokenId(token) { let h = 0; for (let i = 0; i < token.length; i++) h = (h * 31 + token.charCodeAt(i)) >>> 0; return `t_${h.toString(36)}_${token.length}`; }
-function loadScriptOnce(src) {
+function ghmsLoadScript(src) {
   return new Promise((resolve, reject) => {
     if (document.querySelector(`script[src="${src}"]`)) { resolve(); return; }
     const el = document.createElement("script"); el.src = src; el.async = true;
@@ -4844,7 +4844,7 @@ async function enablePhoneNotifications(db, session, ask) {
     const p = await Notification.requestPermission();
     if (p !== "granted") throw new Error("Notifications were not allowed.");
   }
-  await loadScriptOnce(GHMS_PUSH.sdkUrl);
+  await ghmsLoadScript(GHMS_PUSH.sdkUrl);
   const reg = (await navigator.serviceWorker.getRegistration(GHMS_PUSH.appRoot)) || (await navigator.serviceWorker.register(`${GHMS_PUSH.appRoot}sw.js`, { scope: GHMS_PUSH.appRoot }));
   const token = await window.firebase.messaging().getToken({ vapidKey: GHMS_PUSH.vapidKey, serviceWorkerRegistration: reg });
   if (!token) throw new Error("Could not register this phone. Please try again.");
@@ -4898,7 +4898,7 @@ async function getIncidentAiModel() {
   __aiModelPromise = (async () => {
     let cfg = null, debugToken = null;
     if (GHMS_EMULATOR) {
-      try { await loadScriptOnce("ghms-local-ai.js?v=" + Date.now()); } catch (e) { /* handled below */ }
+      try { await ghmsLoadScript("ghms-local-ai.js?v=" + Date.now()); } catch (e) { /* handled below */ }
       const l = window.GHMS_LOCAL_AI;
       if (!l || !l.firebaseConfig || !l.firebaseConfig.projectId || !l.firebaseConfig.apiKey) {
         throw new Error("AI test settings are missing. Create ghms-local-ai.js in the ghms-local-test folder.");
