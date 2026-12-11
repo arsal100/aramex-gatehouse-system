@@ -1,5 +1,5 @@
 /*
- * Service Worker — Aramex Gate House Register
+ * Service Worker — Aramex Gatehouse Management System (Aramex GHMS)
  * GitHub Pages: /aramex-gatehouse-system/
  *
  * IMPORTANT:
@@ -21,10 +21,13 @@
  *    Messaging), also when the app is closed. Tapping one opens GHMS on the right page.
  *  - Caches the Firebase Messaging script.
  *  - Offline behaviour is unchanged.
+ *
+ * Changes in v4:
+ *  - New Aramex GHMS app icons (icon-192.png, icon-512.png) and app name.
  */
 
 const APP_ROOT = '/aramex-gatehouse-system/';
-const CACHE_NAME = 'aramex-gatehouse-v3';
+const CACHE_NAME = 'aramex-gatehouse-v4';
 const NETWORK_TIMEOUT_MS = 4000;
 
 // Main application files to cache for offline access.
@@ -235,7 +238,7 @@ self.addEventListener('fetch', (event) => {
           return await networkPromise;
         } catch (networkError) {
           return new Response(
-            'You are offline. Aramex Gate House Register is unavailable.',
+            'You are offline. Aramex GHMS is unavailable.',
             {
               status: 503,
               headers: {
@@ -296,7 +299,7 @@ self.addEventListener('push', (event) => {
   try { payload = event.data ? event.data.json() : {}; } catch (e) { payload = {}; }
   const d = payload.data || {};
   const n = payload.notification || {};
-  const title = d.title || n.title || 'Aramex Gatehouse';
+  const title = d.title || n.title || 'Aramex GHMS';
   const options = {
     body: d.body || n.body || '',
     icon: `${APP_ROOT}icon-192.png`,
