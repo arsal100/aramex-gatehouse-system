@@ -1253,14 +1253,30 @@ if (GHMS_EMULATOR) {
 
 const FIREBASE_CONFIG_KEY = "gate_register__firebase_config";
 
+// Build 15e: the live project's web settings are built in, so a new phone or
+// laptop goes straight to the login screen (no connection code needed).
+// These settings only identify the project; they are not a password. Access to
+// data is controlled by each person's login and the Firestore Security Rules.
+// A config saved on the device (connect screen) still takes priority.
+const GHMS_BUILTIN_CONFIG = {
+  apiKey: "AIzaSyDU_S--3j_gnu2SUzn0TZLmulYajNGU5rE",
+  authDomain: "aramex-gatehouse-test.firebaseapp.com",
+  projectId: "aramex-gatehouse-test",
+  storageBucket: "",
+  messagingSenderId: "",
+  appId: "1:70960997760:web:be768cd401cfa8bc300d65",
+};
+
 function getSavedFirebaseConfig() {
   if (GHMS_EMULATOR) return GHMS_EMULATOR_CONFIG;
   try {
     const raw = localStorage.getItem(FIREBASE_CONFIG_KEY);
-    return raw ? JSON.parse(raw) : null;
+    const saved = raw ? JSON.parse(raw) : null;
+    if (saved && saved.apiKey && saved.projectId && saved.appId) return saved;
   } catch {
-    return null;
+    /* fall through to the built-in settings */
   }
+  return GHMS_BUILTIN_CONFIG;
 }
 
 function saveFirebaseConfig(cfg) {
@@ -3114,7 +3130,7 @@ function LoginScreen({ authError, onClearAuthError, notify }) {
           <div style={{ width: 46, height: 2.5, background: C.aramexRed, borderRadius: 2, margin: "6px auto 14px" }} />
           <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 10 }}>
             <span style={{ width: 34, height: 1, background: C.line }} />
-            <span style={{ fontFamily: FONT_MONO, fontSize: 10.5, color: C.ink50, letterSpacing: 1.5 }}>DIGITAL GATE REGISTER · V2.0 · BUILD 15D</span>
+            <span style={{ fontFamily: FONT_MONO, fontSize: 10.5, color: C.ink50, letterSpacing: 1.5 }}>DIGITAL GATE REGISTER · V2.0 · BUILD 15E</span>
             <span style={{ width: 34, height: 1, background: C.line }} />
           </div>
         </div>
@@ -9903,7 +9919,7 @@ function SettingsScreen({ settings, persistSettings, users, persistUsers, notify
 
   return (
     <div>
-      <SectionTitle title="Settings" sub="Build 15d · incidents, relievers, attendance file, breaks, notifications" />
+      <SectionTitle title="Settings" sub="Build 15e · incidents, relievers, attendance file, breaks, notifications" />
       {syncMode === "firebase" && <NotificationSettingsCard settings={settings} persistSettings={persistSettings} notify={notify} />}
 
       <div style={{ background: "#fff", border: `1px solid ${C.line}`, borderRadius: 10, padding: 16, marginBottom: 16 }}>
