@@ -1184,6 +1184,11 @@ const LOCATION_COLLECTIONS = [
   "stockMovements", "handoverItems", "handoverRecords", "incidents", "shipments",
 ];
 const ACTIVE_LOCATION_KEY = "gate_register__active_location";
+// Build 16: shared guard posts. A location doc with shared_post_main = "<main location>"
+// (for example locations/DFC-107.shared_post_main = "DFC-109") uses the main location
+// for these modules, so one guard post has ONE handover, ONE HSE check and ONE incident list.
+// Staff, attendance, visitors, inventory and shipments stay per location.
+const SHARED_POST_COLLECTIONS = ["handoverItems", "handoverRecords", "incidents"];
 
 function locationCollectionPath(locationId, name) {
   return `locations/${locationId}/${name}`;
@@ -1781,6 +1786,11 @@ function App() {
   const [brokenSeals, setBrokenSeals] = useState([]);
   const [attDays, setAttDays] = useState(60); // guards at the active location (Firebase mode)
   const activeLocationIdRef = useRef(null); activeLocationIdRef.current = activeLocationId;
+  // Build 16: { loc, main } read from the active location's doc; postLoc = where handover / HSE / incidents are kept.
+  const [postInfo, setPostInfo] = useState({ loc: null, main: null });
+  const postReady = !!activeLocationId && postInfo.loc === activeLocationId;
+  const postLoc = (activeLocationId && activeLocationId !== ALL_LOC && postReady && postInfo.main) ? postInfo.main : activeLocationId;
+  const postLocRef = useRef(null); postLocRef.current = postLoc;
   const dbApiRef = useRef(null);
   const [vw, setVw] = useState(window.innerWidth);
   useEffect(() => { const f = () => setVw(window.innerWidth); window.addEventListener("resize", f); return () => window.removeEventListener("resize", f); }, []);
@@ -2009,7 +2019,7 @@ function App() {
     let path = name;
 
     if (dbModeRef.current === "firebase") {
-      const locationId = activeLocationIdRef.current;
+      const locationId = SHARED_POST_COLLECTIONS.includes(name) ? postLocRef.current : activeLocationIdRef.current;
 
       if (!locationId) {
         setter(prev);
@@ -2140,19 +2150,19 @@ function App() {
   useEffect(() => {
     const db = dbApiRef.current;
 
-    if (dbModeRef.current !== "firebase" || !db || !session || !activeLocationId || activeLocationId === ALL_LOC || session.role === "hse_manager") {
+    if (dbModeRef.current !== "firebase" || !db || !session || !activeLocationId || activeLocationId === ALL_LOC || session.role === "hse_manager" || !postReady) {
       setRoster([]);
       return undefined;
     }
 
     let cancelled = false;
-    const stop = db.collection(`locations/${activeLocationId}/roster`).onSnapshot(
+    const stop = db.collection(`locations/${postLoc}/roster`).onSnapshot(
       (snap) => { if (!cancelled) setRoster(snap.docs.map((d) => ({ ...d.data(), id: d.id }))); },
       (err) => { console.warn("Roster read failed:", err); if (!cancelled) setRoster([]); }
     );
 
     return () => { cancelled = true; try { stop(); } catch (e) { /* ignore */ } };
-  }, [session, activeLocationId]);
+  }, [session, activeLocationId, postLoc, postReady]);
 
   // Revision 12: notification inbox (written by the server program; each person reads only his own).
   const [inbox, setInbox] = useState([]);
@@ -2218,20 +2228,38 @@ function App() {
   // and the coverages (relievers) at the active location.
   const [relieverPostUid, setRelieverPostUid] = useState("");
   const [locationCoverages, setLocationCoverages] = useState([]);
+  // Build 16: read whether the active location belongs to a shared post (shared_post_main).
+  // The main location is only used if this user may open it; otherwise the location stays on its own.
+  useEffect(() => {
+    const db = dbApiRef.current;
+    if (dbModeRef.current !== "firebase" || !db || !session || !activeLocationId || activeLocationId === ALL_LOC) { setPostInfo({ loc: activeLocationId, main: null }); return undefined; }
+    let cancelled = false;
+    const loc = activeLocationId;
+    db.doc(`locations/${loc}`).get()
+      .then((d) => {
+        if (cancelled) return;
+        const m = d.exists ? (d.data() || {}).shared_post_main : null;
+        const ok = typeof m === "string" && m && m !== loc && (session.locationIds || []).includes(m);
+        setPostInfo({ loc, main: ok ? m : null });
+      })
+      .catch((e) => { console.warn("Location read failed:", e); if (!cancelled) setPostInfo({ loc, main: null }); });
+    return () => { cancelled = true; };
+  }, [session, activeLocationId]);
+
   useEffect(() => {
     const db = dbApiRef.current;
     setRelieverPostUid(""); setLocationCoverages([]);
-    if (dbModeRef.current !== "firebase" || !db || !session || !activeLocationId || activeLocationId === ALL_LOC || session.role === "hse_manager") return undefined;
+    if (dbModeRef.current !== "firebase" || !db || !session || !activeLocationId || activeLocationId === ALL_LOC || session.role === "hse_manager" || !postReady) return undefined;
     let cancelled = false;
-    db.doc(`locations/${activeLocationId}`).get()
+    db.doc(`locations/${postLoc}`).get()
       .then((d) => { if (!cancelled) setRelieverPostUid((d.exists && typeof (d.data() || {}).reliever_post_uid === "string") ? d.data().reliever_post_uid : ""); })
       .catch((e) => console.warn("Location read failed:", e));
-    const stop = db.collection("coverages").where("location_id", "==", activeLocationId).onSnapshot(
+    const stop = db.collection("coverages").where("location_id", "==", postLoc).onSnapshot(
       (snap) => { if (!cancelled) setLocationCoverages(snap.docs.map((d) => ({ ...d.data(), id: d.id }))); },
       (err) => { console.warn("Coverage read failed:", err); if (!cancelled) setLocationCoverages([]); }
     );
     return () => { cancelled = true; try { stop(); } catch (e) { /* ignore */ } };
-  }, [session, activeLocationId]);
+  }, [session, activeLocationId, postLoc, postReady]);
 
   // Revision 10b: a reliever post account signs out by itself when its reliever shift ends.
   useEffect(() => {
@@ -2249,7 +2277,7 @@ function App() {
   // Revision 10b: the outgoing guard hands over to a reliever sent by the security company.
   // One batch: handover record + reliever shift (coverage) on the post account + audit event.
   const startReliefHandover = async (rec, rel) => {
-    const db = dbApiRef.current, loc = activeLocationIdRef.current;
+    const db = dbApiRef.current, loc = postLocRef.current;
     if (!db || !loc || loc === ALL_LOC || !session || !isGuardOps(session) || session.relieverPost) throw new Error("Not allowed.");
     if (!relieverPostUid) throw new Error("This location has no reliever account yet. Ask the administrator.");
     const FS = window.firebase.firestore, ts = () => FS.FieldValue.serverTimestamp();
@@ -2344,12 +2372,13 @@ function App() {
   useEffect(() => {
     const db = dbApiRef.current;
 
-    if (dbModeRef.current !== "firebase" || !db || !session || !activeLocationId || activeLocationId === ALL_LOC || session.role === "hse_manager") {
+    if (dbModeRef.current !== "firebase" || !db || !session || !activeLocationId || activeLocationId === ALL_LOC || session.role === "hse_manager" || !postReady) {
       return undefined;
     }
 
     let cancelled = false;
     const locationId = activeLocationId;
+    const sharedId = postLoc || activeLocationId;
 
     setDataError("");
     setEmployees([]); setAttendance([]); setAudit([]); setLeaves([]); setVisitors([]);
@@ -2383,7 +2412,7 @@ function App() {
         return;
       }
       unsubscribers.push(
-        getLocationCollection(db, locationId, name).onSnapshot(
+        getLocationCollection(db, SHARED_POST_COLLECTIONS.includes(name) ? sharedId : locationId, name).onSnapshot(
           (snap) => {
             if (cancelled) return;
             setters[name](sortNewestFirst(snap.docs.map((d) => ({ ...d.data(), id: d.id }))));
@@ -2409,7 +2438,7 @@ function App() {
         try { unsubscribe(); } catch (e) { /* ignore */ }
       });
     };
-  }, [session, activeLocationId, attDays]);
+  }, [session, activeLocationId, attDays, postLoc, postReady]);
 
   // Broken seals for the dashboard (Loading Area only).
   useEffect(() => {
@@ -2494,7 +2523,7 @@ function getLocationCollection(db, locationId, collectionName) {
   // New incident (added 2026-12-02): saved on its own (not via the whole-list
   // save) so it can carry the reporter's login ID and the server's clock.
   const createIncident = async (data, photos) => {
-    const loc = activeLocationIdRef.current;
+    const loc = postLocRef.current;
     if (!session || isViewer(session)) throw new Error("Read-only access: you cannot report incidents.");
     if (loc === ALL_LOC || (dbModeRef.current === "firebase" && !loc)) throw new Error("Choose a single location at the top before reporting an incident.");
     const now = new Date();
@@ -2529,14 +2558,14 @@ function getLocationCollection(db, locationId, collectionName) {
   };
 
   const loadIncidentPhotos = async (incidentId) => {
-    const db = dbApiRef.current, loc = activeLocationIdRef.current;
+    const db = dbApiRef.current, loc = postLocRef.current;
     if (!db || dbModeRef.current !== "firebase" || !loc || loc === ALL_LOC) return [];
     const snap = await db.collection(`locations/${loc}/incidentPhotos`).where("incident_id", "==", incidentId).get();
     return snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (a.index || 0) - (b.index || 0));
   };
 
   const addIncidentPhotos = async (incident, photos, existing) => {
-    const db = dbApiRef.current, loc = activeLocationIdRef.current;
+    const db = dbApiRef.current, loc = postLocRef.current;
     if (!db || dbModeRef.current !== "firebase" || !loc || loc === ALL_LOC) throw new Error("Choose a single location to add photos.");
     if (!canEditIncidents(session)) throw new Error("Read-only access.");
     const used = new Set((existing || []).map((p) => p.index));
@@ -2555,7 +2584,7 @@ function getLocationCollection(db, locationId, collectionName) {
   };
 
   const updateIncident = async (incident, patch, action, note) => {
-    const db = dbApiRef.current, loc = activeLocationIdRef.current;
+    const db = dbApiRef.current, loc = postLocRef.current;
     if (!db || !loc || loc === ALL_LOC) throw new Error("Choose a single location to update an incident.");
     if (!canEditIncidents(session)) throw new Error("Read-only access.");
     const ts = () => window.firebase.firestore.FieldValue.serverTimestamp();
@@ -2566,7 +2595,7 @@ function getLocationCollection(db, locationId, collectionName) {
   };
   // Stuck handover: reassign or cancel with a mandatory reason; the change and its audit event are one atomic batch.
   const overrideHandover = async (record, mode, guardId, reason) => {
-    const db = dbApiRef.current, loc = activeLocationIdRef.current;
+    const db = dbApiRef.current, loc = postLocRef.current;
     if (!db || !loc || loc === ALL_LOC || !session || !isMgmt(session)) throw new Error("Not allowed.");
     const g = roster.find((r) => r.id === guardId);
     if (mode === "REASSIGN" && (!g || g.role !== "guard")) throw new Error("Choose an active guard.");
@@ -2679,9 +2708,14 @@ function getLocationCollection(db, locationId, collectionName) {
           You are covering <b>{c.location_id}</b> as reliever until {new Date(c.endMs).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}.
         </div>
       ))}
+      {postReady && postLoc && postLoc !== activeLocationId && ["handover", "hse", "incidents"].includes(view) && (
+        <div style={{ background: "#E0F2FE", borderBottom: "1px solid #7DD3FC", padding: "8px 14px", textAlign: "center", fontSize: 12.5, color: "#0C4A6E" }}>
+          <b>SHARED POST {activeLocationId} + {postLoc}</b> — one {view === "hse" ? "HSE check" : view === "incidents" ? "incident list" : "handover"} for the whole post, saved under {postLoc}.
+        </div>
+      )}
       <main style={{ maxWidth: vw >= 1024 ? 1440 : 1100, margin: "0 auto", padding: vw >= 1024 ? "24px 32px 40px" : "18px 16px 30px" }}>
         {view === "dashboard" && opsDash && (
-          <SupervisorDashboard session={session} employees={employees} attendance={attendance} settings={settings} empById={empById} today={today} goto={setView} leaves={leaves} stockItems={stockItems} stockMovements={stockMovements} visitors={visitors} handoverRecords={handoverRecords} incidents={incidents} shipments={shipments} activeLocationId={activeLocationId} getDb={() => dbApiRef.current} vw={vw} />
+          <SupervisorDashboard session={session} employees={employees} attendance={attendance} settings={settings} empById={empById} today={today} goto={setView} leaves={leaves} stockItems={stockItems} stockMovements={stockMovements} visitors={visitors} handoverRecords={handoverRecords} incidents={incidents} shipments={shipments} activeLocationId={activeLocationId} hseLocationId={postReady ? postLoc : null} getDb={() => dbApiRef.current} vw={vw} />
         )}
         {view === "dashboard" && !opsDash && (
           <Dashboard
@@ -2742,11 +2776,11 @@ function getLocationCollection(db, locationId, collectionName) {
             getDb={() => dbApiRef.current} firebaseMode={dbModeRef.current === "firebase"} activeLocationId={activeLocationId} />
         )}
         {view === "incidents" && (
-          <IncidentsScreen session={session} onUpdateIncident={updateIncident} onCreateIncident={createIncident} onLoadPhotos={loadIncidentPhotos} onAddPhotos={addIncidentPhotos} activeLocationId={activeLocationId} incidents={incidents} persistIncidents={persist.incidents}
+          <IncidentsScreen session={session} onUpdateIncident={updateIncident} onCreateIncident={createIncident} onLoadPhotos={loadIncidentPhotos} onAddPhotos={addIncidentPhotos} activeLocationId={postLoc} postChambers={postReady && postLoc && postLoc !== activeLocationId ? [activeLocationId, postLoc] : null} selectedLocationId={activeLocationId} incidents={incidents} persistIncidents={persist.incidents}
             settings={settings} persistSettings={persist.settings} notify={notify} />
         )}
         {view === "hse" && (
-          <HSEScreen session={session} getDb={() => dbApiRef.current} locationId={activeLocationId} notify={notify} />
+          <HSEScreen session={session} getDb={() => dbApiRef.current} locationId={postReady ? postLoc : null} notify={notify} />
         )}
         {view === "alerts" && ["admin","supervisor","manager","security_manager"].includes(session.role) && (
           <AlertsScreen session={session} getDb={() => dbApiRef.current} notify={notify} openSource={openSource} />
@@ -3130,7 +3164,7 @@ function LoginScreen({ authError, onClearAuthError, notify }) {
           <div style={{ width: 46, height: 2.5, background: C.aramexRed, borderRadius: 2, margin: "6px auto 14px" }} />
           <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 10 }}>
             <span style={{ width: 34, height: 1, background: C.line }} />
-            <span style={{ fontFamily: FONT_MONO, fontSize: 10.5, color: C.ink50, letterSpacing: 1.5 }}>DIGITAL GATE REGISTER · V2.0 · BUILD 15E</span>
+            <span style={{ fontFamily: FONT_MONO, fontSize: 10.5, color: C.ink50, letterSpacing: 1.5 }}>DIGITAL GATE REGISTER · V2.0 · BUILD 16B</span>
             <span style={{ width: 34, height: 1, background: C.line }} />
           </div>
         </div>
@@ -3565,24 +3599,24 @@ function Donut({ parts, total }) {
    OPERATIONS SUPERVISOR: a monitoring dashboard of its own (not the guard dashboard).
    It has no check-in, visitor or handover actions. Every card opens a view-only screen.
 --------------------------------------------------------------------- */
-function SupervisorDashboard({ session, employees, attendance, settings, empById, today, goto, leaves, stockItems, stockMovements, visitors, handoverRecords, incidents, shipments, activeLocationId, getDb, vw }) {
+function SupervisorDashboard({ session, employees, attendance, settings, empById, today, goto, leaves, stockItems, stockMovements, visitors, handoverRecords, incidents, shipments, activeLocationId, hseLocationId, getDb, vw }) {
   const isMobile = (vw || window.innerWidth) < 640;
   const isAll = activeLocationId === ALL_LOC;
   const nav = (v) => (isAll ? undefined : () => goto(v));
   const [hse, setHse] = useState({ today: [], fails: [], actions: {} });
   useEffect(() => {
     const db = getDb();
-    if (!db || !activeLocationId || activeLocationId === ALL_LOC) { setHse({ today: [], fails: [], actions: {} }); return undefined; }
+    if (!db || !activeLocationId || activeLocationId === ALL_LOC || !hseLocationId) { setHse({ today: [], fails: [], actions: {} }); return undefined; }
     let off = false;
     const stops = [];
-    const base = `locations/${activeLocationId}`;
+    const base = `locations/${hseLocationId}`;
     const docs = (s) => s.docs.map((d) => ({ ...d.data(), id: d.id }));
     const put = (k, v) => { if (!off) setHse((p) => ({ ...p, [k]: v })); };
     stops.push(db.collection(`${base}/hseInspections`).where("date", "==", todayStr()).onSnapshot((s) => put("today", docs(s)), () => put("today", [])));
     stops.push(db.collection(`${base}/hseInspections`).where("has_fail", "==", true).onSnapshot((s) => put("fails", docs(s)), () => put("fails", [])));
     stops.push(db.collection(`${base}/hseAlertActions`).onSnapshot((s) => put("actions", Object.fromEntries(s.docs.map((d) => [d.id, d.data()]))), () => put("actions", {})));
     return () => { off = true; stops.forEach((x) => { try { x(); } catch (e) { /* ignore */ } }); };
-  }, [activeLocationId]);
+  }, [activeLocationId, hseLocationId]);
 
   const todays = attendance.filter((a) => a.date === today);
   const activeEmployees = employees.filter((e) => e.active);
@@ -7139,7 +7173,7 @@ function EmergencyPanel({ severity, compact }) {
   );
 }
 
-function IncidentsScreen({ session, incidents, persistIncidents, settings, persistSettings, notify, onUpdateIncident, onCreateIncident, onLoadPhotos, onAddPhotos, activeLocationId }) {
+function IncidentsScreen({ session, incidents, persistIncidents, settings, persistSettings, notify, onUpdateIncident, onCreateIncident, onLoadPhotos, onAddPhotos, activeLocationId, postChambers, selectedLocationId }) {
   const sevIntent = useRef((() => { const v = window.__incFilter; window.__incFilter = undefined; return v || ""; })()).current;
   const [sevFilter, setSevFilter] = useState(sevIntent);
   const [tab, setTab] = useState("open");
@@ -7230,7 +7264,7 @@ function IncidentsScreen({ session, incidents, persistIncidents, settings, persi
         )}
       </div>
 
-      {showForm && <IncidentForm onClose={() => setShowForm(false)} onSave={report} locationId={activeLocationId} />}
+      {showForm && <IncidentForm onClose={() => setShowForm(false)} onSave={report} locationId={activeLocationId} chambers={postChambers} defaultChamber={selectedLocationId} />}
       {viewing && (
         <IncidentDetailModal incident={viewing} onClose={() => setViewing(null)} onUpdate={saveUpdate} canUpdate={canEditIncidents(session)} session={session} onAlert={sendAlert} onLoadPhotos={onLoadPhotos} onAddPhotos={onAddPhotos} notify={notify} />
       )}
@@ -7241,7 +7275,7 @@ function IncidentsScreen({ session, incidents, persistIncidents, settings, persi
   );
 }
 
-function IncidentForm({ onClose, onSave, locationId }) {
+function IncidentForm({ onClose, onSave, locationId, chambers, defaultChamber }) {
   // Owner decisions 2026-12-02: no default type or severity (guard must choose),
   // location comes from the selected location (not typed), and the guard
   // records when the incident HAPPENED; the submission time is added separately.
@@ -7258,8 +7292,11 @@ function IncidentForm({ onClose, onSave, locationId }) {
   const [err, setErr] = useState("");
   const [photos, setPhotos] = useState([]);
   const [aiReport, setAiReport] = useState("");
+  // Build 16b: on a shared post (e.g. 107 + 109) the guard chooses the chamber where it happened.
+  const shared = Array.isArray(chambers) && chambers.length > 1;
+  const [chamber, setChamber] = useState(shared && chambers.includes(defaultChamber) ? defaultChamber : "");
 
-  const locName = locationLabel(locationId);
+  const locName = locationLabel(shared ? chamber : locationId);
   const missing = [!type && "incident type", !severity && "severity", !description.trim() && "description", !locName && "location"].filter(Boolean);
 
   const save = async () => {
@@ -7306,6 +7343,18 @@ function IncidentForm({ onClose, onSave, locationId }) {
           ))}
         </div>
       </Field>
+      {shared && (
+        <Field label={<>Chamber where it happened{req}</>}>
+          <div style={{ display: "flex", gap: 6 }}>
+            {chambers.map((c) => (
+              <button key={c} type="button" onClick={() => setChamber(c)} style={{
+                flex: 1, padding: "10px 6px", borderRadius: 8, fontSize: 13, fontWeight: 700, cursor: "pointer",
+                border: `1px solid ${chamber === c ? C.navy : C.line}`, background: chamber === c ? C.navy : "#fff", color: chamber === c ? "#fff" : C.ink,
+              }}>{locationLabel(c)}</button>
+            ))}
+          </div>
+        </Field>
+      )}
       <Field label={<>Location{req}</>}>
         <div style={{ ...inputStyle, background: C.paperDim || "#F3F4F6", fontWeight: 600, color: locName ? C.ink : C.redDeep }}>
           {locName || "No single location selected — choose one at the top of the screen"}
@@ -9919,7 +9968,7 @@ function SettingsScreen({ settings, persistSettings, users, persistUsers, notify
 
   return (
     <div>
-      <SectionTitle title="Settings" sub="Build 15e · incidents, relievers, attendance file, breaks, notifications" />
+      <SectionTitle title="Settings" sub="Build 16b · shared post 107/109 (one handover, HSE, incidents) · incidents, relievers, attendance file, breaks, notifications" />
       {syncMode === "firebase" && <NotificationSettingsCard settings={settings} persistSettings={persistSettings} notify={notify} />}
 
       <div style={{ background: "#fff", border: `1px solid ${C.line}`, borderRadius: 10, padding: 16, marginBottom: 16 }}>
