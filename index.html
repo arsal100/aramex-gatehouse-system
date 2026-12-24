@@ -576,6 +576,11 @@ const breakMinutesOf = (breaks, untilMs) => Math.round((Array.isArray(breaks) ? 
 const fmtTsShort = (t) => { try { const ms = t && t.toMillis ? t.toMillis() : Number(t) || 0; return ms ? new Date(ms).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "—"; } catch (e) { return "—"; } };
 const isViewer = (x) => !!x && (x.role === "manager" || x.role === "security_manager");
 const isMgmt = (x) => !!x && (x.role === "admin" || x.role === "supervisor");
+// Build 17: Inventory Controller — sees only Inventory and its reports (read-only), gets stock notifications.
+const isInvCtl = (x) => !!x && x.role === "inventory_controller";
+const canInvReports = (x) => isMgmt(x) || isInvCtl(x);
+// Chambers a stock item can be issued to (Stock Out). "Other" = anywhere else (write it in remarks).
+const STOCK_ISSUE_TO = ["DFC-101", "DFC-102", "DFC-107", "DFC-109", "DFC-Loading-Area", "Other"];
 // Incident permissions approved by the project owner 2026-12-02:
 //   Guard: report, add investigation notes, Open <-> Under Investigation.
 //   Supervisor / Security Manager / Admin: also Resolve and Close (resolution notes required).
@@ -1506,7 +1511,7 @@ async function loadStaffProfile(db, firebaseUser) {
     throw new Error("Your staff profile is incomplete: the role is missing. Contact the administrator.");
   }
 
-  if (!["admin","supervisor","manager","security_manager","guard","hse_manager"].includes(profile.role.trim())) throw new Error("Your staff profile has an unrecognised role. Contact the administrator.");
+  if (!["admin","supervisor","manager","security_manager","guard","hse_manager","inventory_controller"].includes(profile.role.trim())) throw new Error("Your staff profile has an unrecognised role. Contact the administrator.");
   const locationIds = Array.isArray(profile.locationIds)
     ? profile.locationIds.filter((id) => typeof id === "string" && id.trim() !== "")
     : [];
@@ -2107,7 +2112,7 @@ function App() {
     const ids = Array.isArray(session.locationIds) ? session.locationIds : [];
     let saved = null;
     try { saved = localStorage.getItem(ACTIVE_LOCATION_KEY); } catch (e) { saved = null; }
-    setActiveLocationId(saved && (ids.includes(saved) || (saved === ALL_LOC && !["guard", "hse_manager"].includes(session.role) && ids.length > 1)) ? saved : (ids[0] || null));
+    setActiveLocationId(saved && (ids.includes(saved) || (saved === ALL_LOC && !["guard", "hse_manager", "inventory_controller"].includes(session.role) && ids.length > 1)) ? saved : (ids[0] || null));
   }, [session]);
 
   const openSource = (loc, v) => { changeLocation(loc); setView(v); };
@@ -2150,7 +2155,7 @@ function App() {
   useEffect(() => {
     const db = dbApiRef.current;
 
-    if (dbModeRef.current !== "firebase" || !db || !session || !activeLocationId || activeLocationId === ALL_LOC || session.role === "hse_manager" || !postReady) {
+    if (dbModeRef.current !== "firebase" || !db || !session || !activeLocationId || activeLocationId === ALL_LOC || session.role === "hse_manager" || session.role === "inventory_controller" || !postReady) {
       setRoster([]);
       return undefined;
     }
@@ -2249,7 +2254,7 @@ function App() {
   useEffect(() => {
     const db = dbApiRef.current;
     setRelieverPostUid(""); setLocationCoverages([]);
-    if (dbModeRef.current !== "firebase" || !db || !session || !activeLocationId || activeLocationId === ALL_LOC || session.role === "hse_manager" || !postReady) return undefined;
+    if (dbModeRef.current !== "firebase" || !db || !session || !activeLocationId || activeLocationId === ALL_LOC || session.role === "hse_manager" || session.role === "inventory_controller" || !postReady) return undefined;
     let cancelled = false;
     db.doc(`locations/${postLoc}`).get()
       .then((d) => { if (!cancelled) setRelieverPostUid((d.exists && typeof (d.data() || {}).reliever_post_uid === "string") ? d.data().reliever_post_uid : ""); })
@@ -2378,6 +2383,7 @@ function App() {
 
     let cancelled = false;
     const locationId = activeLocationId;
+    const invOnly = session.role === "inventory_controller"; // Build 17: only stock items + movements
     const sharedId = postLoc || activeLocationId;
 
     setDataError("");
@@ -2401,6 +2407,7 @@ function App() {
     const unsubscribers = [];
 
     LOCATION_COLLECTIONS.forEach((name) => {
+      if (invOnly && name !== "stockItems" && name !== "stockMovements") return;
       if (name === "auditLogs") return; // written to, never displayed: not read, to save database reads
       if (name === "attendance") {
         const parts = {};
@@ -2422,7 +2429,7 @@ function App() {
       );
     });
 
-    unsubscribers.push(
+    if (!invOnly) unsubscribers.push(
       db.doc(locationSettingsPath(locationId)).onSnapshot(
         (snap) => {
           if (cancelled) return;
@@ -2443,12 +2450,12 @@ function App() {
   // Broken seals for the dashboard (Loading Area only).
   useEffect(() => {
     const db = dbApiRef.current;
-    if (dbModeRef.current !== "firebase" || !db || !session || session.role === "hse_manager" || activeLocationId !== SEAL_LOCATION_ID) { if (activeLocationId !== ALL_LOC) setBrokenSeals([]); return undefined; }
+    if (dbModeRef.current !== "firebase" || !db || !session || session.role === "hse_manager" || session.role === "inventory_controller" || activeLocationId !== SEAL_LOCATION_ID) { if (activeLocationId !== ALL_LOC) setBrokenSeals([]); return undefined; }
     const stop = db.collection(`locations/${SEAL_LOCATION_ID}/loadingLogs`).where("seal_status", "==", "BROKEN").onSnapshot((snap) => setBrokenSeals(snap.docs.map((d) => ({ ...d.data(), id: d.id }))), () => setBrokenSeals([]));
     return () => { try { stop(); } catch (e) { /* ignore */ } };
   }, [session, activeLocationId]);
 
-  useEffect(() => { if (session && session.role === "hse_manager") setView("hse"); }, [session]);
+  useEffect(() => { if (session && session.role === "hse_manager") setView("hse"); if (session && session.role === "inventory_controller") setView("inventory"); }, [session]);
 
   // ALL LOCATIONS (read-only overview): lighter queries per location, merged into the same lists the dashboard already uses.
   useEffect(() => {
@@ -2875,7 +2882,7 @@ function Header({ session, onLogout, syncMode, canWriteShared, activeLocationId,
     const loc = syncMode === "firebase" && activeLocationId ? (
       Array.isArray(session.locationIds) && session.locationIds.length > 1 ? (
         <select value={activeLocationId} onChange={(e) => onLocationChange(e.target.value)} aria-label="Location" style={{ fontFamily: FONT_MONO, fontSize: 12, padding: "5px 8px", borderRadius: 6, border: "1px solid rgba(255,255,255,0.45)", background: "rgba(255,255,255,0.16)", color: "#fff" }}>
-          {!["guard", "hse_manager"].includes(session.role) && <option value="__ALL__" style={{ color: "#111" }}>All locations</option>}
+          {!["guard", "hse_manager", "inventory_controller"].includes(session.role) && <option value="__ALL__" style={{ color: "#111" }}>All locations</option>}
           {session.locationIds.map((id) => <option key={id} value={id} style={{ color: "#111" }}>{id}</option>)}
         </select>
       ) : <span style={{ fontFamily: FONT_MONO, fontSize: 12, color: "#fff" }}>{activeLocationId}</span>
@@ -2894,7 +2901,7 @@ function Header({ session, onLogout, syncMode, canWriteShared, activeLocationId,
           <div style={{ width: 36, height: 36, borderRadius: "50%", background: "rgba(255,255,255,0.18)", display: "flex", alignItems: "center", justifyContent: "center" }}><Users size={18} color="#fff" /></div>
           <div style={{ textAlign: "left" }}>
             <div style={{ fontSize: 13.5, fontWeight: 700, color: "#fff", lineHeight: 1.2 }}>{session.name}</div>
-            <div style={{ fontFamily: FONT_MONO, fontSize: 10, color: "rgba(255,255,255,0.85)" }}>{session.role.toUpperCase()}</div>
+            <div style={{ fontFamily: FONT_MONO, fontSize: 10, color: "rgba(255,255,255,0.85)" }}>{session.role.replace(/_/g, " ").toUpperCase()}</div>
           </div>
 {onOpenInbox && (
             <button onClick={onOpenInbox} title="Notifications" style={{ position: "relative", background: "rgba(255,255,255,0.16)", border: "none", borderRadius: 7, padding: 8, cursor: "pointer", color: "#fff" }}>
@@ -2932,7 +2939,7 @@ function Header({ session, onLogout, syncMode, canWriteShared, activeLocationId,
                   aria-label="Location"
                   style={{ fontFamily: FONT_MONO, fontSize: 11, padding: "3px 6px", borderRadius: 6, border: "1px solid rgba(255,255,255,0.4)", background: "rgba(255,255,255,0.16)", color: "#fff" }}
                 >
-                  {!["guard", "hse_manager"].includes(session.role) && <option value="__ALL__" style={{ color: "#111" }}>All locations</option>}
+                  {!["guard", "hse_manager", "inventory_controller"].includes(session.role) && <option value="__ALL__" style={{ color: "#111" }}>All locations</option>}
                   {session.locationIds.map((id) => (
                     <option key={id} value={id} style={{ color: "#111" }}>{id}</option>
                   ))}
@@ -2950,7 +2957,7 @@ function Header({ session, onLogout, syncMode, canWriteShared, activeLocationId,
           </div>
           <div style={{ textAlign: "left" }}>
             <div style={{ fontSize: 13, fontWeight: 700, color: "#fff" }}>{session.name}</div>
-            <div style={{ fontFamily: FONT_MONO, fontSize: 10, color: "rgba(255,255,255,0.85)" }}>{session.role.toUpperCase()}</div>
+            <div style={{ fontFamily: FONT_MONO, fontSize: 10, color: "rgba(255,255,255,0.85)" }}>{session.role.replace(/_/g, " ").toUpperCase()}</div>
           </div>
 {onOpenInbox && (
             <button onClick={onOpenInbox} title="Notifications" style={{ position: "relative", background: "rgba(255,255,255,0.16)", border: "none", borderRadius: 7, padding: 8, cursor: "pointer", color: "#fff" }}>
@@ -2978,7 +2985,7 @@ function BottomNav({ view, setView, role, canSealRegister, vw, locationId }) {
     { id: "history", label: "History", icon: CalendarDays, roles: ["admin","supervisor","manager","security_manager","guard"] },
     { id: "leave", label: "Day Status", icon: UserX, roles: ["admin","supervisor","manager","security_manager","guard"] },
     { id: "visitors", label: "Visitors", icon: UserPlus, roles: ["admin","supervisor","manager","security_manager","guard"] },
-    { id: "inventory", label: "Inventory", icon: Package, roles: ["admin","supervisor","manager","security_manager","guard"] },
+    { id: "inventory", label: "Inventory", icon: Package, roles: ["admin","supervisor","manager","security_manager","guard","inventory_controller"] },
     { id: "shipments", label: "Shipments", icon: Truck, roles: ["admin","supervisor","manager","security_manager","guard"] },
     { id: "sealreg", label: "Seal Register", icon: ShieldCheck, roles: ["admin","supervisor","manager","security_manager","guard"], show: !!canSealRegister },
     { id: "handover", label: "Handover", icon: RefreshCw, roles: ["admin","supervisor","manager","security_manager","guard"] },
@@ -3164,7 +3171,7 @@ function LoginScreen({ authError, onClearAuthError, notify }) {
           <div style={{ width: 46, height: 2.5, background: C.aramexRed, borderRadius: 2, margin: "6px auto 14px" }} />
           <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 10 }}>
             <span style={{ width: 34, height: 1, background: C.line }} />
-            <span style={{ fontFamily: FONT_MONO, fontSize: 10.5, color: C.ink50, letterSpacing: 1.5 }}>DIGITAL GATE REGISTER · V2.0 · BUILD 16B</span>
+            <span style={{ fontFamily: FONT_MONO, fontSize: 10.5, color: C.ink50, letterSpacing: 1.5 }}>DIGITAL GATE REGISTER · V2.0 · BUILD 17</span>
             <span style={{ width: 34, height: 1, background: C.line }} />
           </div>
         </div>
@@ -3317,7 +3324,7 @@ function Dashboard({ session, employees, attendance, settings, empById, today, g
           <div style={{ fontFamily: FONT_SERIF, fontSize: 27, fontWeight: 800, color: C.ink, lineHeight: 1.15, marginBottom: 5 }}>{session.name.split(" ")[0]}</div>
           <div style={{ fontSize: 12.5, color: C.ink50, marginBottom: 12 }}>{fmtDate(today)} · Today's Dashboard</div>
           <div style={{ display: "inline-flex", alignItems: "center", gap: 6, background: C.aramexRed, color: "#fff", borderRadius: 20, padding: "5px 14px", fontSize: 11, fontWeight: 700, letterSpacing: 0.3, width: "fit-content" }}>
-            <ShieldCheck size={13} /> {session.role.toUpperCase()}
+            <ShieldCheck size={13} /> {session.role.replace(/_/g, " ").toUpperCase()}
           </div>
         </div>
         <div style={{
@@ -3675,7 +3682,7 @@ function SupervisorDashboard({ session, employees, attendance, settings, empById
           <div style={{ fontFamily: FONT_SERIF, fontSize: 27, fontWeight: 800, color: C.ink, lineHeight: 1.15, marginBottom: 5 }}>{session.name.split(" ")[0]}</div>
           <div style={{ fontSize: 12.5, color: C.ink50, marginBottom: 12 }}>{fmtDate(today)} · Monitoring Dashboard</div>
           <div style={{ display: "inline-flex", alignItems: "center", gap: 6, background: C.aramexRed, color: "#fff", borderRadius: 20, padding: "5px 14px", fontSize: 11, fontWeight: 700, letterSpacing: 0.3, width: "fit-content" }}>
-            <ShieldCheck size={13} /> {session.role.toUpperCase()}
+            <ShieldCheck size={13} /> {session.role.replace(/_/g, " ").toUpperCase()}
           </div>
         </div>
         <div style={{
@@ -4722,7 +4729,7 @@ function InventoryScreen({ session, stockItems, stockMovements, persistStockItem
       )}
 
       <div style={{ display: "flex", gap: 6, marginBottom: 12 }}>
-        {[["items", "Items"], ["history", "Movement History"], ...(isMgmt(session) ? [["insights", "Usage & Reports"]] : [])].map(([k, label]) => (
+        {[["items", "Items"], ["history", "Movement History"], ...(canInvReports(session) ? [["insights", "Usage & Reports"]] : [])].map(([k, label]) => (
           <button key={k} onClick={() => setTab(k)} style={{
             padding: "7px 12px", borderRadius: 20, fontSize: 12.5, fontWeight: 600, cursor: "pointer",
             border: `1px solid ${tab === k ? C.navy : C.line}`, background: tab === k ? C.navy : "#fff", color: tab === k ? "#fff" : C.ink,
@@ -4730,7 +4737,7 @@ function InventoryScreen({ session, stockItems, stockMovements, persistStockItem
         ))}
       </div>
 
-      {tab === "insights" && isMgmt(session) ? (
+      {tab === "insights" && canInvReports(session) ? (
         <InventoryInsights settings={settings} stockItems={stockItems} stockMovements={stockMovements} activeLocationId={activeLocationId} locationIds={locationIds} loadLocationStock={loadLocationStock} notify={notify} />
       ) : tab === "items" ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -4769,7 +4776,7 @@ function InventoryScreen({ session, stockItems, stockMovements, persistStockItem
                   <tr key={m.id}>
                     <Td>{m.date} {fmtTime(m.time)}</Td>
                     <Td>{item ? item.name : "—"}</Td>
-                    <Td><Badge tone={m.type === "IN" ? "inside" : "out"}>{m.type}</Badge></Td>
+                    <Td><Badge tone={m.type === "IN" ? "inside" : "out"}>{m.type}</Badge>{m.issued_to ? <div style={{ fontSize: 11.5, color: C.ink50, marginTop: 3 }}>→ {locationLabel(m.issued_to) || m.issued_to}</div> : null}</Td>
                     <Td>{m.quantity} {item ? item.unit : ""}</Td>
                     <Td>{m.person_name || "—"}{m.phone ? ` · ${m.phone}` : ""}</Td>
                     <Td>{m.company || "—"}</Td>
@@ -6220,9 +6227,9 @@ function InventoryInsights({ settings, stockItems, stockMovements, activeLocatio
     [dataSets]
   );
 
-  const { summary, detail, low } = useMemo(() => {
+  const { summary, detail, low, byChamber } = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const summaryRows = [], detailRows = [], lowRows = [];
+    const summaryRows = [], detailRows = [], lowRows = [], chamberRows = [];
 
     dataSets.forEach(({ locationId, items, movements }) => {
       const itemById = Object.fromEntries(items.map((i) => [i.id, i]));
@@ -6256,9 +6263,18 @@ function InventoryInsights({ settings, stockItems, stockMovements, activeLocatio
     });
 
     detailRows.sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time));
+    // Build 17: stock issued per chamber (Stock Out only), per item.
+    const byCh = {};
+    detailRows.filter((m) => m.type === "OUT").forEach((m) => {
+      const ch = m.issued_to || "Not recorded";
+      const k = m.locationId + "|" + ch + "|" + m.item.id;
+      const r = byCh[k] || (byCh[k] = { locationId: m.locationId, chamber: ch, item: m.item, qty: 0, count: 0 });
+      r.qty += Number(m.quantity) || 0; r.count += 1;
+    });
+    chamberRows.push(...Object.values(byCh).sort((a, b) => a.chamber.localeCompare(b.chamber) || a.item.name.localeCompare(b.item.name)));
     summaryRows.sort((a, b) => a.locationId.localeCompare(b.locationId) || a.item.name.localeCompare(b.item.name));
     lowRows.sort((a, b) => a.locationId.localeCompare(b.locationId) || b.shortfall - a.shortfall);
-    return { summary: summaryRows, detail: detailRows, low: lowRows };
+    return { summary: summaryRows, detail: detailRows, low: lowRows, byChamber: chamberRows };
   }, [dataSets, from, to, itemName, typeFilter, search]);
 
   const multi = scope === "all";
@@ -6274,7 +6290,7 @@ function InventoryInsights({ settings, stockItems, stockMovements, activeLocatio
   ];
   const detailHeaders = [
     { label: "Location", get: (r) => r.locationId }, { label: "Date", get: (r) => r.date }, { label: "Time", get: (r) => r.time },
-    { label: "Item", get: (r) => r.item.name }, { label: "Type", get: (r) => r.type }, { label: "Quantity", get: (r) => r.quantity },
+    { label: "Item", get: (r) => r.item.name }, { label: "Type", get: (r) => r.type }, { label: "Issued To", get: (r) => r.issued_to || "" }, { label: "Quantity", get: (r) => r.quantity },
     { label: "Unit", get: (r) => r.item.unit }, { label: "Person", get: (r) => r.person_name || "" }, { label: "Phone", get: (r) => r.phone || "" },
     { label: "Company/Dept", get: (r) => r.company || "" }, { label: "ID/Card Number", get: (r) => r.id_card_number || "" },
     { label: "Remarks", get: (r) => r.remarks || "" }, { label: "Recorded By", get: (r) => r.recorded_by || "" },
@@ -6293,6 +6309,13 @@ function InventoryInsights({ settings, stockItems, stockMovements, activeLocatio
   const exportSummary = () => {
     if (!summary.length) { notify("Nothing to export for these filters", "error"); return; }
     downloadFile(`inventory-usage-summary-${from}_${to}.csv`, toCSV(summary, summaryHeaders), "text/csv");
+  };
+  const exportChamber = () => {
+    if (!byChamber.length) { notify("No stock issued to chambers in this period", "error"); return; }
+    downloadFile(`inventory-issued-by-chamber-${from}_${to}.csv`, toCSV(byChamber, [
+      { label: "Location (store)", get: (r) => r.locationId }, { label: "Issued To", get: (r) => r.chamber }, { label: "Item", get: (r) => r.item.name },
+      { label: "Quantity", get: (r) => r.qty }, { label: "Unit", get: (r) => r.item.unit }, { label: "Times", get: (r) => r.count },
+    ]), "text/csv");
   };
   const exportDetail = () => {
     if (!detail.length) { notify("Nothing to export for these filters", "error"); return; }
@@ -6434,15 +6457,33 @@ function InventoryInsights({ settings, stockItems, stockMovements, activeLocatio
           </div>
 
           <div style={{ background: "#fff", border: `1px solid ${C.line}`, borderRadius: 10, overflow: "hidden", marginBottom: 12 }}>
+            <div style={{ padding: "10px 12px", fontWeight: 700, fontSize: 13.5, color: C.ink }}>Issued to chambers (Stock Out)</div>
+            {byChamber.length === 0 ? <EmptyState icon={ClipboardList} title="No stock issued in this period" /> : (
+              <TableScroll headers={[...(multi ? ["Store"] : []), "Chamber", "Item", "Quantity", "Times"]}>
+                {byChamber.map((r) => (
+                  <tr key={r.locationId + r.chamber + r.item.id}>
+                    {multi && <Td>{r.locationId}</Td>}
+                    <Td>{locationLabel(r.chamber) || r.chamber}</Td>
+                    <Td>{r.item.name}</Td>
+                    <Td>{r.qty} {r.item.unit}</Td>
+                    <Td>{r.count}</Td>
+                  </tr>
+                ))}
+              </TableScroll>
+            )}
+          </div>
+
+          <div style={{ background: "#fff", border: `1px solid ${C.line}`, borderRadius: 10, overflow: "hidden", marginBottom: 12 }}>
             <div style={{ padding: "10px 12px", fontWeight: 700, fontSize: 13.5, color: C.ink }}>Movements{detail.length > 150 ? " (latest 150 shown — the CSV has all)" : ""}</div>
             {detail.length === 0 ? <EmptyState icon={ClipboardList} title="No movements" /> : (
-              <TableScroll headers={[...(multi ? ["Location"] : []), "Date", "Item", "Type", "Qty", "Person", "Company", "Recorded by"]}>
+              <TableScroll headers={[...(multi ? ["Location"] : []), "Date", "Item", "Type", "Issued to", "Qty", "Person", "Company", "Recorded by"]}>
                 {detail.slice(0, 150).map((m) => (
                   <tr key={m.locationId + m.id}>
                     {multi && <Td>{m.locationId}</Td>}
                     <Td>{m.date} {fmtTime(m.time)}</Td>
                     <Td>{m.item.name}</Td>
                     <Td><Badge tone={m.type === "IN" ? "inside" : "out"}>{m.type}</Badge></Td>
+                    <Td>{m.issued_to ? (locationLabel(m.issued_to) || m.issued_to) : "—"}</Td>
                     <Td>{m.quantity} {m.item.unit}</Td>
                     <Td>{m.person_name || "—"}</Td>
                     <Td>{m.company || "—"}</Td>
@@ -6456,6 +6497,7 @@ function InventoryInsights({ settings, stockItems, stockMovements, activeLocatio
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
             <Btn size="sm" tone="paper" icon={FileDown} onClick={exportSummary}>Summary CSV</Btn>
             <Btn size="sm" tone="paper" icon={FileDown} onClick={exportDetail}>Detail CSV</Btn>
+            <Btn size="sm" tone="paper" icon={FileDown} onClick={exportChamber}>By chamber CSV</Btn>
           </div>
           <div style={{ background: "#fff", border: `1px solid ${C.line}`, borderRadius: 10, padding: 12 }}>
             <Field label="Send this report to (email)">
@@ -6540,6 +6582,8 @@ function StockItemForm({ item, onClose, onSave, onToggleActive }) {
 
 function StockMovementForm({ item, type, onClose, onSave, canBackdate }) {
   const [quantity, setQuantity] = useState("");
+  const [issuedTo, setIssuedTo] = useState(""); // Build 17: which chamber the stock goes to (Stock Out)
+  const [issueErr, setIssueErr] = useState("");
   const [personName, setPersonName] = useState("");
   const [phone, setPhone] = useState("");
   const [company, setCompany] = useState("");
@@ -6555,6 +6599,7 @@ function StockMovementForm({ item, type, onClose, onSave, canBackdate }) {
   const save = () => {
     const q = Number(quantity);
     if (!q || q <= 0) return;
+    if (type === "OUT" && !issuedTo) { setIssueErr("Choose which chamber this stock is issued to."); return; }
     if (backdate) {
       const now = new Date();
       const chosen = uaeDate(bdDate, `${bdTime}:00`);
@@ -6563,6 +6608,7 @@ function StockMovementForm({ item, type, onClose, onSave, canBackdate }) {
     onSave({
       item_id: item.id, type, quantity: q, person_name: personName.trim(), phone: phone.trim(), company: company.trim(),
       id_card_number: idCard.trim(), remarks: remarks.trim(),
+      ...(type === "OUT" ? { issued_to: issuedTo } : {}),
       backdateDate: backdate ? bdDate : null, backdateTime: backdate ? bdTime : null,
     });
   };
@@ -6572,6 +6618,15 @@ function StockMovementForm({ item, type, onClose, onSave, canBackdate }) {
       <Field label={`Quantity (${item.unit})`}>
         <input autoFocus type="number" min="1" style={inputStyle} value={quantity} onChange={(e) => setQuantity(e.target.value)} />
       </Field>
+      {type === "OUT" && (
+        <Field label={<>Issued to (chamber)<span style={{ color: C.redDeep }}> *</span></>}>
+          <select style={{ ...inputStyle, color: issuedTo ? C.ink : C.ink50 }} value={issuedTo} onChange={(e) => { setIssuedTo(e.target.value); setIssueErr(""); }}>
+            <option value="" disabled>— Select chamber —</option>
+            {STOCK_ISSUE_TO.map((c) => <option key={c} value={c}>{c === "Other" ? "Other (write in remarks)" : locationLabel(c)}</option>)}
+          </select>
+          {issueErr && <div style={{ fontSize: 12, color: C.redDeep, marginTop: 6 }}>{issueErr}</div>}
+        </Field>
+      )}
       <Field label={type === "IN" ? "Delivered By (person's name)" : "Collected By (person's name)"}>
         <input style={inputStyle} value={personName} onChange={(e) => setPersonName(e.target.value)} />
       </Field>
@@ -9968,7 +10023,7 @@ function SettingsScreen({ settings, persistSettings, users, persistUsers, notify
 
   return (
     <div>
-      <SectionTitle title="Settings" sub="Build 16b · shared post 107/109 (one handover, HSE, incidents) · incidents, relievers, attendance file, breaks, notifications" />
+      <SectionTitle title="Settings" sub="Build 17 · Inventory Controller, stock issued to chamber · shared post 107/109 (one handover, HSE, incidents) · incidents, relievers, attendance file, breaks, notifications" />
       {syncMode === "firebase" && <NotificationSettingsCard settings={settings} persistSettings={persistSettings} notify={notify} />}
 
       <div style={{ background: "#fff", border: `1px solid ${C.line}`, borderRadius: 10, padding: 16, marginBottom: 16 }}>
