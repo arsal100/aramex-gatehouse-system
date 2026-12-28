@@ -24,10 +24,13 @@
  *
  * Changes in v4:
  *  - New Aramex GHMS app icons (icon-192.png, icon-512.png) and app name.
+ *
+ * Changes in v5:
+ *  - App build 17A: "Change password" screen. Offline behaviour is unchanged.
  */
 
 const APP_ROOT = '/aramex-gatehouse-system/';
-const CACHE_NAME = 'aramex-gatehouse-v4';
+const CACHE_NAME = 'aramex-gatehouse-v5';
 const NETWORK_TIMEOUT_MS = 4000;
 
 // Main application files to cache for offline access.
