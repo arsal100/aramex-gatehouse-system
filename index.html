@@ -502,6 +502,7 @@ function IconBase({ size = 24, color = "currentColor", className, style, childre
 }
 const LogIn = (p) => <IconBase {...p}><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></IconBase>;
 const BellIcon = (p) => <IconBase {...p}><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></IconBase>;
+const KeyIcon = (p) => <IconBase {...p}><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3L21 2"/><path d="M16 7l3 3 3-3-3-3"/></IconBase>;
 const LogOut = (p) => <IconBase {...p}><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></IconBase>;
 const Search = (p) => <IconBase {...p}><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></IconBase>;
 const UserPlus = (p) => <IconBase {...p}><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="16" y1="11" x2="22" y2="11"/></IconBase>;
@@ -1454,6 +1455,42 @@ function describeAuthError(e) {
   }
 }
 
+// Checks a new password before it is sent to Firebase. Returns "" when it is fine,
+// otherwise a short message. Symbols and capital letters are not required.
+const MIN_PASSWORD_LENGTH = 8;
+function newPasswordProblem(next, current, names) {
+  if (next.length < MIN_PASSWORD_LENGTH) return `Too short. Use at least ${MIN_PASSWORD_LENGTH} letters and numbers.`;
+  if (/\s/.test(next)) return "Please leave out spaces.";
+  if (next === current) return "The new password is the same as the old one.";
+  const plain = next.toLowerCase();
+  if (!/[a-z]/.test(plain) || !/[0-9]/.test(plain)) return "Use both letters and numbers.";
+  const letters = plain.replace(/[^a-z]/g, "");
+  if (/guard|manager|admin|aramex|password|gatehouse|security|qwerty|abcd/.test(plain) || new Set(letters).size < 3) return "Too easy to guess. Please choose a different one.";
+  const own = (names || []).flatMap((n) => String(n || "").toLowerCase().split("@")[0].split(/[^a-z]+/)).filter((w) => w.length >= 4);
+  if (own.some((w) => plain.includes(w))) return "Please don't use your own name or username.";
+  return "";
+}
+
+// Changes the signed-in person's OWN password in Firebase Authentication. Works for
+// usernames too, because it uses the account that is already signed in. The current
+// password is checked first; the staff profile and the account ID stay the same.
+async function changeOwnPassword(auth, currentPassword, nextPassword) {
+  const user = auth && auth.currentUser;
+  if (!user || !user.email) throw new Error("You are not signed in. Log in again and retry.");
+  try {
+    await user.reauthenticateWithCredential(window.firebase.auth.EmailAuthProvider.credential(user.email, currentPassword));
+    await user.updatePassword(nextPassword);
+  } catch (e) {
+    const code = e && e.code ? String(e.code) : "";
+    if (code === "auth/invalid-credential" || code === "auth/wrong-password") throw new Error("The current password is not correct.");
+    if (code === "auth/too-many-requests") throw new Error("Too many tries. Wait a few minutes and try again.");
+    if (code === "auth/network-request-failed") throw new Error("No internet connection, so we can't confirm the change. Connect and try again.");
+    if (code === "auth/weak-password" || code === "auth/password-does-not-meet-requirements") throw new Error("Firebase did not accept this password. Try a longer one.");
+    if (code === "auth/user-disabled" || code === "auth/user-token-expired") throw new Error("Your login has ended. Log in again and retry.");
+    throw new Error((e && e.message) || "The password could not be changed. Please try again.");
+  }
+}
+
 // Shared staff profile loader: the ONLY place the app reads the signed-in
 // user's profile. Reads staff/{uid}, validates it and returns the session
 // object. Throws an Error with a clear message on any problem.
@@ -1757,6 +1794,66 @@ function EmptyState({ icon: Icon, title, sub }) {
       <div style={{ fontFamily: FONT_SANS, fontWeight: 600, fontSize: 14.5, color: C.ink }}>{title}</div>
       {sub && <div style={{ fontSize: 13, marginTop: 4 }}>{sub}</div>}
     </div>
+  );
+}
+
+// Opened with the key button in the header. Any signed-in person, own password only.
+function ChangePasswordModal({ session, getAuth, onClose, notify }) {
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [showCurrent, setShowCurrent] = useState(false);
+  const [showNext, setShowNext] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const save = async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    setError("");
+    if (!current) { setError("Type your current password first."); return; }
+    const auth = getAuth();
+    const email = auth && auth.currentUser ? auth.currentUser.email : "";
+    const problem = newPasswordProblem(next, current, [session.name, email]);
+    if (problem) { setError(problem); return; }
+    setBusy(true);
+    try {
+      await changeOwnPassword(auth, current, next);
+      notify("Password changed. Use the new one next time you log in.");
+      onClose();
+    } catch (err) {
+      setError(err.message);
+      setBusy(false);
+    }
+  };
+
+  const box = (label, value, setValue, show, setShow, autoComplete) => (
+    <Field label={label}>
+      <div style={{ position: "relative" }}>
+        <input type={show ? "text" : "password"} style={{ ...inputStyle, fontSize: 16, paddingRight: 44 }} value={value} disabled={busy}
+          onChange={(e) => setValue(e.target.value)} autoComplete={autoComplete} autoCapitalize="none" autoCorrect="off" spellCheck={false} />
+        <button type="button" onClick={() => setShow((s) => !s)} aria-label={show ? "Hide password" : "Show password"}
+          style={{ position: "absolute", right: 4, top: 0, bottom: 0, padding: "0 10px", background: "none", border: "none", color: C.ink50, cursor: "pointer" }}>
+          {show ? <EyeOff size={17} /> : <Eye size={17} />}
+        </button>
+      </div>
+    </Field>
+  );
+
+  return (
+    <Modal title="Change password" onClose={busy ? () => {} : onClose}>
+      <form onSubmit={save}>
+        {box("Current password", current, setCurrent, showCurrent, setShowCurrent, "current-password")}
+        {box("New password", next, setNext, showNext, setShowNext, "new-password")}
+        <div style={{ fontSize: 12.5, color: C.ink50, lineHeight: 1.5, marginBottom: 14 }}>
+          At least {MIN_PASSWORD_LENGTH} letters and numbers. Small letters are fine and no symbols are needed.
+          If this login is used on another phone, that phone will need the new password too.
+        </div>
+        {error && (
+          <div role="alert" style={{ background: "#FEE2E2", color: C.redDeep, border: "1px solid #FECACA", borderRadius: 8, padding: "9px 11px", fontSize: 13, marginBottom: 12 }}>{error}</div>
+        )}
+        <Btn full tone="red" type="submit" disabled={busy}>{busy ? "Saving…" : "Save new password"}</Btn>
+      </form>
+    </Modal>
   );
 }
 
@@ -2172,6 +2269,7 @@ function App() {
   // Revision 12: notification inbox (written by the server program; each person reads only his own).
   const [inbox, setInbox] = useState([]);
   const [inboxOpen, setInboxOpen] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
   useEffect(() => {
     const db = dbApiRef.current;
     setInbox([]);
@@ -2685,8 +2783,10 @@ function getLocationCollection(db, locationId, collectionName) {
       setSession(null);
     }
 
+    setPasswordOpen(false);
     setView("dashboard");
   }}
+  onChangePassword={syncMode === "firebase" && !session.relieverPost ? () => setPasswordOpen(true) : null}
   syncMode={syncMode}
   canWriteShared={canWriteShared}
   activeLocationId={activeLocationId}
@@ -2694,6 +2794,7 @@ function getLocationCollection(db, locationId, collectionName) {
   onOpenInbox={dbModeRef.current === "firebase" ? () => setInboxOpen(true) : null}
   inboxUnread={inbox.filter((n) => !n.read).length}
 />
+      {passwordOpen && !session.relieverPost && <ChangePasswordModal key={session.id} session={session} getAuth={() => authApiRef.current} onClose={() => setPasswordOpen(false)} notify={notify} />}
       {inboxOpen && <InboxPanel items={inbox} session={session} onClose={() => setInboxOpen(false)} onOpen={openNotification} onReadAll={readAllNotifications} pushState={pushState} onEnablePush={turnOnPush} />}
       {dataError && (
         <div style={{ background: "#FDE8E8", borderBottom: "1px solid #F5B5B5", padding: "9px 14px", textAlign: "center", fontSize: 12.5, color: C.redDeep }}>
@@ -2874,7 +2975,7 @@ function AttWindowNote({ days, onMore }) {
   );
 }
 
-function Header({ session, onLogout, syncMode, canWriteShared, activeLocationId, onLocationChange, vw, onOpenInbox, inboxUnread }) {
+function Header({ session, onLogout, onChangePassword, syncMode, canWriteShared, activeLocationId, onLocationChange, vw, onOpenInbox, inboxUnread }) {
   const dotColor = syncMode === "firebase" ? "#10B981" : syncMode === "synced" ? (canWriteShared === false ? C.amberDeep : "#10B981") : C.ink50;
   const syncLabel = syncMode === "firebase" ? "Synced via Firebase" : syncMode === "synced" ? (canWriteShared === false ? "Synced · read-only" : "Synced across devices") : "Local device only";
 
@@ -2908,6 +3009,9 @@ function Header({ session, onLogout, syncMode, canWriteShared, activeLocationId,
               <BellIcon size={17} />
               {inboxUnread > 0 && <span style={{ position: "absolute", top: -4, right: -4, minWidth: 17, height: 17, borderRadius: 9, background: "#FFD400", color: "#111", fontSize: 10.5, fontWeight: 800, display: "flex", alignItems: "center", justifyContent: "center", padding: "0 4px" }}>{inboxUnread > 99 ? "99+" : inboxUnread}</span>}
             </button>
+          )}
+          {onChangePassword && (
+            <button onClick={onChangePassword} title="Change password" aria-label="Change password" style={{ background: "rgba(255,255,255,0.16)", border: "none", borderRadius: 7, padding: 8, cursor: "pointer", color: "#fff" }}><KeyIcon size={17} /></button>
           )}
           <button onClick={onLogout} title="Log out" style={{ background: "rgba(255,255,255,0.16)", border: "none", borderRadius: 7, padding: 8, cursor: "pointer", color: "#fff" }}><LogOut size={17} /></button>
         </div>
@@ -2948,6 +3052,9 @@ function Header({ session, onLogout, syncMode, canWriteShared, activeLocationId,
                 <span style={{ fontFamily: FONT_MONO, fontSize: 10.5, color: "rgba(255,255,255,0.9)" }}>{activeLocationId}</span>
               )}
             </div>
+          )}
+          {onChangePassword && (
+            <button onClick={onChangePassword} aria-label="Change password" style={{ display: "inline-flex", alignItems: "center", gap: 5, marginTop: 8, background: "rgba(255,255,255,0.16)", border: "none", borderRadius: 7, padding: "6px 9px", fontFamily: FONT_SANS, fontSize: 11.5, fontWeight: 600, cursor: "pointer", color: "#fff" }}><KeyIcon size={14} /> Password</button>
           )}
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
@@ -3171,7 +3278,7 @@ function LoginScreen({ authError, onClearAuthError, notify }) {
           <div style={{ width: 46, height: 2.5, background: C.aramexRed, borderRadius: 2, margin: "6px auto 14px" }} />
           <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 10 }}>
             <span style={{ width: 34, height: 1, background: C.line }} />
-            <span style={{ fontFamily: FONT_MONO, fontSize: 10.5, color: C.ink50, letterSpacing: 1.5 }}>DIGITAL GATE REGISTER · V2.0 · BUILD 17</span>
+            <span style={{ fontFamily: FONT_MONO, fontSize: 10.5, color: C.ink50, letterSpacing: 1.5 }}>DIGITAL GATE REGISTER · V2.0 · BUILD 17A</span>
             <span style={{ width: 34, height: 1, background: C.line }} />
           </div>
         </div>
@@ -10023,7 +10130,7 @@ function SettingsScreen({ settings, persistSettings, users, persistUsers, notify
 
   return (
     <div>
-      <SectionTitle title="Settings" sub="Build 17 · Inventory Controller, stock issued to chamber · shared post 107/109 (one handover, HSE, incidents) · incidents, relievers, attendance file, breaks, notifications" />
+      <SectionTitle title="Settings" sub="Build 17A · Change password (key button at the top) · Inventory Controller, stock issued to chamber · shared post 107/109 (one handover, HSE, incidents) · incidents, relievers, attendance file, breaks, notifications" />
       {syncMode === "firebase" && <NotificationSettingsCard settings={settings} persistSettings={persistSettings} notify={notify} />}
 
       <div style={{ background: "#fff", border: `1px solid ${C.line}`, borderRadius: 10, padding: 16, marginBottom: 16 }}>
@@ -10188,6 +10295,7 @@ function SettingsScreen({ settings, persistSettings, users, persistUsers, notify
           <p style={{ fontSize: 13, color: C.ink50, margin: 0, lineHeight: 1.6 }}>
             In Firebase mode, accounts are managed in Firebase: create the person under <b>Authentication → Users</b>, then add a
             matching document in the <b>staff</b> collection (ID = their Auth UID) with name, role, active and locationIds.
+            Each person can change their own password with the key (Password) button at the top of the screen.
           </p>
         </div>
       ) : (
